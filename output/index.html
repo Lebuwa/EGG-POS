@@ -65,8 +65,16 @@
       </div>
       <p class="panel-intro">Sign in to update tray counts and review pickup requests.</p>
       <form class="dialog-form" id="loginForm">
+        <div id="setupFields" hidden>
+          <label for="setupCode">One-time setup code</label>
+          <input id="setupCode" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" disabled>
+        </div>
         <label for="adminPassword">Admin password</label>
         <input type="password" id="adminPassword" name="password" required maxlength="256" autocomplete="current-password" autofocus>
+        <div id="confirmFields" hidden>
+          <label for="setupConfirm">Confirm new password</label>
+          <input id="setupConfirm" type="password" maxlength="256" autocomplete="new-password" disabled>
+        </div>
         <p class="dialog-message" id="loginMessage" role="status"></p>
         <button class="save" id="signIn" type="submit">Sign in</button>
       </form>
@@ -75,26 +83,72 @@
   <dialog class="app-dialog" id="manage" aria-labelledby="stockHeading">
     <div class="panel">
       <div class="panel-head">
-        <h3 id="stockHeading">Manage tray stock</h3>
+        <h3 id="stockHeading">Seller dashboard</h3>
         <button class="close" id="closePanel" aria-label="Close admin controls" autofocus>×</button>
       </div>
       <div class="sales-summary"><span>Sales today · Philippine time</span><strong id="adminSalesTotal" aria-live="polite"></strong></div>
       <button class="save" id="checkout">Open POS checkout →</button>
-      <button class="secondary-button historyButton">Sales history &amp; PDF</button><p class="panel-intro">Set the number of trays ready for each egg size.</p>
+      <button class="secondary-button historyButton">Sales history &amp; PDF</button>
+      <nav id="tools" aria-label="Seller tools">
+        <button data-view="orders">Pickups</button><button data-view="inventory">Stock</button>
+        <button data-view="ledger">Activity</button><button data-view="drawer">Cash</button><button data-view="settings">Settings</button>
+      </nav>
+      <p class="dialog-message" id="adminMessage" role="status"></p>
+      <section id="inventory" class="tool" hidden>
+      <p class="panel-intro">Edit available trays. Reserved trays are already set aside.</p>
       <div class="stock-summary">
         <span class="fieldlabel">Trays by size</span>
         <output id="draftTotal" aria-live="polite"></output>
       </div>
       <div id="stockEditors"></div>
       <fieldset id="priceFields" aria-label="Price per tray in pesos"></fieldset>
-      <p class="preview-note">Prices are per tray in PHP. Pickups use the price at approval.</p>
-      <p class="dialog-message" id="adminMessage" role="status"></p>
+      <p class="preview-note">Prices are per tray in PHP. Pickups use the price when reserved.</p>
+      <label>Stock change<select id="reason"><option>Correction</option><option>Delivery</option><option>Damage</option><option>Return</option></select></label>
+      <label>Note (optional)<input id="note" maxlength="100" placeholder="Supplier, lot number or reason"></label>
       <button class="save" id="saveStock">Save stock &amp; prices</button>
-      <section class="admin-review" aria-labelledby="requestHeading">
-        <strong id="requestHeading">Pickup requests</strong>
-        <ul id="pickupRequests"></ul>
-        <button class="secondary-button" id="signOut">Sign out</button>
       </section>
+      <section id="orders" class="tool admin-review">
+        <div class="bill"><strong id="held"></strong><button class="secondary-button" id="reload">Refresh</button></div>
+        <p class="preview-note">Reserve to hold trays for 24 hours. Record payment when the customer collects them. Times are in Manila.</p>
+        <ul id="pickupRequests"></ul>
+      </section>
+      <section id="ledger" class="tool" hidden>
+        <strong>Recent stock movements</strong>
+        <p class="preview-note">Changes to physical trays and reservations · Latest 100 · Manila time</p>
+        <div id="balance"></div><div id="moves"></div>
+      </section>
+      <section id="drawer" class="tool" hidden>
+        <strong>Today’s cash count</strong>
+        <p class="preview-note">Assumes all cash sales stay in the drawer until counting. Enter amounts in pesos.</p>
+        <label>Opening cash<input id="opening" inputmode="decimal" value="0"></label>
+        <label>Cash counted<input id="counted" inputmode="decimal" placeholder="0.00"></label>
+        <p id="variance" aria-live="polite"></p>
+        <button id="saveCount" class="save">Save cash count</button>
+        <div id="closing">
+          <strong>Daily closing report</strong>
+          <label>Business date · Manila<input type="date" id="closeDate" min="2000-01-01"></label>
+          <button class="secondary-button" id="getClose">View report</button>
+          <div id="closeResult" aria-live="polite"></div>
+          <button class="secondary-button" id="printClose" hidden>Print / Save as PDF</button>
+        </div>
+        <div id="counts"></div><div id="legacy"></div>
+      </section>
+      <section id="settings" class="tool" hidden>
+        <strong>Counter tools</strong>
+        <p class="preview-note">Print the four size codes. Set your scanner to send Enter after each scan.</p>
+        <button class="secondary-button" id="labels">Download barcode sheet</button>
+        <p class="preview-note">Save a private copy of inventory, orders, cash counts and sales. Your password is stored separately.</p>
+        <button class="secondary-button" id="backup">Download database backup</button>
+        <form id="passwordChange">
+          <strong>Change admin password</strong>
+          <p class="preview-note">Choose 16–256 characters. You’ll sign in again on every device.</p>
+          <label>Current password<input type="password" name="current" required autocomplete="current-password" maxlength="256"></label>
+          <label>New password<input type="password" name="new" required autocomplete="new-password" minlength="16" maxlength="256"></label>
+          <label>Confirm new password<input type="password" name="confirm" required autocomplete="new-password" minlength="16" maxlength="256"></label>
+          <button class="save">Change password</button>
+        </form>
+      </section>
+      <button class="secondary-button" id="signOut">Sign out</button>
     </div>
   </dialog>
   <dialog class="app-dialog" id="reserveModal" aria-labelledby="reserveHeading">
@@ -113,8 +167,15 @@
           <button id="qtyPlus" aria-label="Increase quantity">+</button>
         </div>
       </div>
+      <div class="dialog-form" id="contactFields">
+        <label for="customer">Pickup name (optional)</label>
+        <input id="customer" maxlength="80" autocomplete="name">
+        <label for="phone">Phone number (optional)</label>
+        <input id="phone" type="tel" maxlength="24" autocomplete="tel">
+        <small>The seller can use these details to follow up about this pickup.</small>
+      </div>
       <p class="dialog-message" id="pickupMessage" role="status"></p>
-      <button class="save" id="confirmReserve">Send pickup request</button>
+      <p id="quote"></p><button class="save" id="confirmReserve">Send pickup request</button>
       <div class="pickup-confirmation" id="pickupConfirmation" role="status" hidden></div>
     </div>
   </dialog>
@@ -131,7 +192,7 @@
         <div id="channels"></div>
         <h4>Trays sold by size</h4>
         <div id="mix"></div>
-        <p class="preview-note">Manila time · Weeks start Monday. Approved pickups count toward sales. Pickup payments are unrecorded.</p>
+        <p class="preview-note">Manila time · Weeks start Monday. Only paid sales are included. PDF covers all dates.</p>
       </section>
       <button class="secondary-button historyButtonExport" id="downloadReport">Download all sales (PDF)</button>
       <p role="status" id="reportMessage"></p>
@@ -144,7 +205,7 @@
       <div class="sales-summary"><span>Sales today · Philippine time</span><strong id="runningTotal" aria-live="polite"></strong></div>
       <div class="register">
         <section>
-          <form id="scanForm"><input id="scan" aria-label="Tray barcode" placeholder="Scan or type a barcode" autocomplete="off"><button class="secondary-button">Add</button></form>
+          <form id="scanForm"><input id="scan" aria-label="Tray barcode" placeholder="Scan barcode or type size" autocomplete="off"><button class="secondary-button">Add</button></form>
           <div id="products"></div>
         </section>
         <section>
@@ -156,7 +217,7 @@
           <div class="bill">Change <output id="change"></output></div>
           <button class="save" id="finish">Complete cash sale</button>
           <button class="secondary-button historyButton" id="posHistory">Sales history &amp; PDF</button>
-          <p id="feedback" role="status"></p>
+          <p id="feedback" role="status"></p><button class="secondary-button" id="lastSlip" hidden>Print last receipt</button>
         </section>
       </div>
     </div>

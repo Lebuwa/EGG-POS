@@ -130,3 +130,39 @@ body:has(.app-dialog[open]){overflow:hidden}
   #printSlip h2{font-size:15pt;border-bottom:1px dashed}
   #printSlip strong,#printSlip small{display:block;margin-block:6px}
 }
+#tools{display:flex;background:var(--green2);border-radius:10px;padding:4px;margin:20px 0 10px}
+#tools button{flex:1 0 auto;padding:11px 4px;border:0;background:transparent;color:var(--green);font-size:13px;font-weight:650;border-radius:7px}
+#tools [aria-pressed=true],#orders .review-actions button:first-child{background:var(--green);color:white}
+.tool[hidden]{display:none}
+.tool{margin:14px 0 24px}
+.tool article,#orders li{padding:14px 0;border-bottom:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+.tool small,.rate{display:block;color:#566151;font:400 13px/1.5 var(--sans);margin-top:5px}
+.tool label:not(#priceFields label){display:block;font-size:13px;font-weight:600;margin-top:14px}
+.tool input:not(#priceFields input),.tool select{display:block;width:100%;border:1px solid #cfd3c7;border-radius:7px;padding:11px;background:var(--white);color:var(--ink);font:400 16px var(--sans);margin:7px 0}
+#variance,#quote{padding:13px;background:var(--green2);color:var(--green);border-radius:8px;font-size:14px;line-height:1.5}
+#orders .review-actions button{min-height:42px}
+@media(max-width:410px){#manage .panel{padding:16px}#tools button{font-size:12px}}
+@media (prefers-reduced-motion:no-preference){
+  html,dialog,.panel{scroll-behavior:smooth}
+  .tool:not([hidden]){animation:tool-in .18s ease-out}
+  @keyframes tool-in{from{opacity:0;transform:translateY(4px)}}
+}
+dialog{overscroll-behavior:contain;scroll-padding-block:16px}
+#tools{flex-wrap:wrap;gap:2px}
+#tools button{font-size:12px;padding-inline:6px}
+#settings .secondary-button{width:100%;min-height:44px}
+#passwordChange{margin-top:24px;border-top:1px solid var(--line);padding-top:20px}
+#balance{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-block:12px}
+#balance article{background:var(--green2);border-radius:7px;padding:10px;font-size:13px}
+#lastSlip:not([hidden]){margin-bottom:10px;width:100%}
+@media(max-width:390px){#tools button{flex-basis:30%}}
+#contactFields{margin:14px 0;display:grid;gap:7px}
+#contactFields[hidden],#printClose[hidden]{display:none}
+#contactFields small{color:var(--muted);line-height:1.4}
+.pickupContact{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0;font-weight:600}
+.pickupContact a{color:var(--green);text-decoration:underline}
+#closing{border-block:1px solid var(--line);padding:18px 0;margin:18px 0}
+#closing button{width:100%;min-height:42px}
+#closeResult>div,.closingCopy>div{display:flex;justify-content:space-between;gap:8px;margin:8px 0;font-size:13px}
+#closeResult p{font-size:13px;color:var(--green)}
+.closingCopy small{display:block}

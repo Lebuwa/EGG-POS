@@ -7,7 +7,7 @@ const reserveDialog = $('#reserveModal');
 const reserveSize = $('#reserveSize');
 const maxStock = 9999;
 
-let stock = null;
+let stock = null, publicPrices, dashboard;
 let draft = null;
 let draftVersion = null;
 let draftOriginal = null;
@@ -81,7 +81,8 @@ $('#closePanel').onclick = () => closeDialog(adminDialog);
 $('#closeReserve').onclick = () => closeDialog(reserveDialog);
 $('[data-close]').onclick = () => closeDialog(loginDialog);
 
-function renderStock(counts) {
+function renderStock(counts, rates) {
+  publicPrices = rates;
   stock = counts;
   const allTrays = total(stock);
   const status = $('#status');
@@ -94,7 +95,7 @@ function renderStock(counts) {
 
   $('#sizeList').innerHTML = sizes.map(size => {
     const count = stock[size];
-    return '<li class="size-row"><strong>' + size + '</strong>' +
+    return '<li class="size-row"><strong>' + size + '<small class="rate">' + money(publicPrices[size]) + ' / tray</small></strong>' +
       '<span class="size-count' + (count ? '' : ' sold-out') + '">' +
       (count ? trays(count) : '0 trays · Sold out') + '</span></li>';
   }).join('');
@@ -113,7 +114,7 @@ function renderStock(counts) {
 async function refreshStock() {
   try {
     const record = await api('stock');
-    renderStock(record.stock);
+    renderStock(record.stock, record.prices);
   } catch {
     $('#status').textContent = 'Stock unavailable';
     if (!stock) $('#sizeList').textContent = 'Couldn’t load availability. Please try again.';
@@ -123,6 +124,7 @@ async function refreshStock() {
 function renderQuantity() {
   const available = stock?.[reserveSize.value] ?? 0;
   quantity = available ? Math.max(1, Math.min(quantity, available)) : 0;
+  $('#quote').textContent = quantity ? 'Estimated total · ' + money(quantity*publicPrices[reserveSize.value]) + ' · Price fixed when reserved' : '';
   $('#qty').textContent = quantity;
   $('#qtyMinus').disabled = quantity <= 1;
   $('#qtyPlus').disabled = quantity >= available;
@@ -137,6 +139,7 @@ $('#availabilityButton').onclick = () => {
 $('#reserveButton').onclick = () => {
   quantity = 1;
   $('#pickupMessage').textContent = '';
+  $('#contactFields').hidden = false;
   $('#pickupConfirmation').hidden = true;
   $('#confirmReserve').hidden = false;
   renderQuantity();
@@ -154,7 +157,10 @@ $('#confirmReserve').onclick = async event => {
   button.disabled = true;
   $('#pickupMessage').textContent = '';
   try {
-    const receipt = await api('request', { size: reserveSize.value, count: quantity });
+    const receipt = await api('request', { size: reserveSize.value, count: quantity,
+      customer: $('#customer').value.trim(), phone: $('#phone').value.trim() });
+    $('#customer').value = $('#phone').value = '';
+    $('#contactFields').hidden = true;
     const confirmation = $('#pickupConfirmation');
     confirmation.textContent = 'Request ' + receipt.code + ' sent. Save this code and check with the seller before pickup.';
     confirmation.hidden = false;
@@ -168,8 +174,15 @@ $('#confirmReserve').onclick = async event => {
 };
 
 function renderAdmin(record) {
+  dashboard = record;
+  const today = new Date((record.day+28800)*1000).toISOString().slice(0,10);
+  $('#closeDate').max = $('#closeDate').value = today;
+  resetClosing();
+  $('#note').value = '';
+  $('#reason').value = 'Correction';
+  drawOperations(record);
   $('#adminSalesTotal').textContent = displayTotals(record.todayTotals);
-  renderStock(record.stock);
+  renderStock(record.stock, record.prices);
   savedPrices = record.prices;
   $('#priceFields').innerHTML = sizes.map((size,i) =>
     '<label>' + size + '<span>₱ <input id="price' + i + '" inputmode="decimal" maxlength="8" value="' +
@@ -194,18 +207,43 @@ function renderAdmin(record) {
   for (const request of record.requests) {
     const row = document.createElement('li');
     row.textContent = request.code + ' · ' + trays(request.count) + ' · ' + request.size;
-    if (request.status !== 'pending') {
-      row.append(' · ' + request.status);
-      list.append(row);
-      continue;
+    const reserved = request.status === 'reserved';
+    const unit = request.unit ?? record.prices[request.size];
+    const due = unit * request.count;
+    const info = document.createElement('small');
+    info.textContent = (reserved ? 'Reserved' : 'Requested') + ' · ' + money(due) + ' · Until ' + stamp(request.expires);
+    row.append(info);
+    if (request.customer || request.phone) {
+      const contact = document.createElement('div');
+      contact.className = 'pickupContact';
+      contact.textContent = request.customer || '';
+      if (request.phone) {
+        const call = document.createElement('a');
+        call.href = 'tel:' + request.phone.replace(/[^+0-9]/g,'');
+        call.textContent = request.phone;
+        contact.append(call);
+      }
+      row.append(contact);
     }
     const actions = document.createElement('div');
     actions.className = 'review-actions';
-    for (const [label, approve] of [['Approve & record sale', true], ['Dismiss', false]]) {
+    const cash = document.createElement('input');
+    if (reserved) {
+      cash.inputMode = 'decimal';
+      cash.placeholder = 'Cash received (₱)';
+      cash.setAttribute('aria-label', 'Cash received for ' + request.code);
+      const change = document.createElement('small');
+      cash.oninput = () => {
+        const paid = cents(cash);
+        change.textContent = paid >= due ? 'Change ' + money(paid-due) : 'Due ' + money(due);
+      };
+      row.append(cash, change);
+    }
+    for (const [label, action] of [[reserved ? 'Collect & mark paid' : 'Reserve', reserved ? 'collect' : 'reserve'], [reserved ? 'Release' : 'Dismiss', 'cancel']]) {
       const button = document.createElement('button');
       button.className = 'secondary-button';
       button.textContent = label;
-      button.onclick = () => reviewRequest(request.code, approve);
+      button.onclick = () => reviewRequest(request.code, action, unit, cents(cash), due);
       actions.append(button);
     }
     row.append(actions);
@@ -238,14 +276,31 @@ function renderDraft() {
   $('#saveStock').disabled = adminBusy || !dirty();
 }
 
-function openLogin() {
+function openLogin(setup = false) {
+  $('#loginForm').reset();
+  $('#setupFields').hidden = $('#confirmFields').hidden = !setup;
+  for (const field of [$('#setupCode'), $('#setupConfirm')]) {
+    field.disabled = !setup;
+    field.required = setup;
+  }
+  $('#adminLoginHeading').textContent = setup ? 'Create admin password' : 'Admin sign in';
+  $('#adminLogin .panel-intro').textContent = setup
+    ? 'Enter the one-time code from your private chat or startup window. Choose a password with 16–256 characters.'
+    : 'Sign in to update tray counts and review pickup requests.';
+  $('label[for="adminPassword"]').textContent = setup ? 'New password' : 'Admin password';
+  $('#adminPassword').autocomplete = setup ? 'new-password' : 'current-password';
+  $('#adminPassword').minLength = setup ? 16 : 1;
+  $('#signIn').textContent = setup ? 'Save password & sign in' : 'Sign in';
   $('#loginMessage').textContent = '';
   loginDialog.showModal();
+  if (setup) $('#setupCode').focus();
 }
+loginDialog.addEventListener('close', () => $('#loginForm').reset());
 
 function openAdmin(record) {
   $('#adminMessage').textContent = '';
   renderAdmin(record);
+  viewTool('orders');
   adminDialog.showModal();
 }
 
@@ -256,7 +311,10 @@ $('#manageButton').onclick = async event => {
     const record = await api('admin');
     openAdmin(record);
   } catch (error) {
-    if (error.status === 401) openLogin();
+    if (error.status === 401) {
+      const state = await api('setup').catch(() => ({enabled:false}));
+      openLogin(state.enabled);
+    }
     else notify('Couldn’t open admin access. Please try again.');
   } finally {
     button.disabled = false;
@@ -270,7 +328,14 @@ $('#loginForm').onsubmit = async event => {
   button.disabled = true;
   $('#loginMessage').textContent = '';
   try {
-    await api('login', { password: password.value });
+    if (!$('#setupCode').disabled) {
+      if (password.value !== $('#setupConfirm').value) {
+        $('#loginMessage').textContent = 'Passwords do not match. Please confirm your new password.';
+        $('#setupConfirm').focus();
+        return;
+      }
+      await api('setup', {code: $('#setupCode').value.trim(), password:password.value, confirm:$('#setupConfirm').value});
+    } else await api('login', { password: password.value });
     const record = await api('admin');
     if (loginDialog.open) {
       loginDialog.close();
@@ -279,7 +344,7 @@ $('#loginForm').onsubmit = async event => {
   } catch (error) {
     showMessage('#loginMessage', error);
   } finally {
-    password.value = '';
+    if ($('#setupCode').disabled) password.value = '';
     button.disabled = false;
   }
 };
@@ -319,32 +384,42 @@ $('#saveStock').onclick = () => adminAction(async () => {
   try {
     const prices = readPrices();
     if (sizes.some(size => !prices[size])) throw new Error('Enter ₱0.01 to ₱99,999.99 per tray, with up to two decimal places.');
-    const record = await api('admin/stock', { stock: draft, prices, version: draftVersion });
+    const record = await api('admin/stock', { stock: draft, prices, version: draftVersion, reason: $('#reason').value, note: $('#note').value });
     savedPrices = record.prices;
     draftOriginal = record.stock;
     draftVersion = record.version;
-    renderStock(record.stock);
+    renderStock(record.stock, record.prices);
+    $('#note').value = '';
+    $('#reason').value = 'Correction';
     $('#adminMessage').textContent = 'Stock and prices saved.';
+    renderAdmin(await api('admin'));
   } catch (error) {
     if (error.status === 409) renderAdmin(await api('admin'));
     throw error;
   }
 });
 
-function reviewRequest(code, approve) {
+function reviewRequest(code, action, unit, cash, due) {
   return adminAction(async () => {
     if (dirty()) {
       throw new Error('Save your stock and price changes before reviewing a request.');
     }
-    await api('admin/review', { code, approve });
+    if (action === 'collect' && !(cash >= due)) throw new Error('Enter enough cash to cover the pickup.');
+    await api('admin/review', { code, action, unit, cash });
     renderAdmin(await api('admin'));
-    $('#adminMessage').textContent = approve ? 'Pickup request approved.' : 'Pickup request dismissed.';
+    $('#adminMessage').textContent = action === 'collect' ? 'Paid ' + money(due) + ' · Change ' + money(cash-due) : action === 'reserve' ? 'Trays held for 24 hours.' : 'Pickup cancelled.';
   });
 }
 
 adminDialog.addEventListener('close', () => {
   if (adminDialog.open) return;
-  $('#pickupRequests').replaceChildren();
+  $('#passwordChange').reset();
+  dashboard = null;
+  resetClosing();
+  clearSlip();
+  $('#opening').value = '0';
+  $('#counted').value = '';
+  for (const id of ['moves','counts','legacy','pickupRequests']) $('#'+id).replaceChildren();
   $('#stockEditors').replaceChildren();
   $('#priceFields').replaceChildren();
   $('#draftTotal').textContent = '';
@@ -380,13 +455,16 @@ function updateCheckout(record) {
   available = record.stock;
   prices = record.prices;
   $('#runningTotal').textContent = displayTotals(record.todayTotals);
-  renderStock(available);
+  renderStock(available, prices);
 }
 
 pos.addEventListener('close', () => {
   $('#runningTotal').textContent = $('#feedback').textContent = '';
   $('#products').replaceChildren();
   $('#cart').replaceChildren();
+  $('#lastSlip').hidden = true;
+  $('#lastSlip').onclick = null;
+  clearSlip();
   scan.value = tender.value = '';
   $('#change').textContent = $('#amount').textContent = '';
   basket = {};
@@ -486,9 +564,13 @@ pos.oncancel = event => {
 };
 $('#scanForm').onsubmit = event => {
   event.preventDefault();
-  const size = sizes[codes.indexOf(scan.value.trim())];
+  const size = sizes[sizes.findIndex((name,i) => codes[i] === scan.value.trim() || name.toLowerCase() === scan.value.trim().toLowerCase())];
   scan.value = '';
-  if (size) adjust(size,1);
+  if (size) {
+    const before = basket[size] || 0;
+    adjust(size,1);
+    if (basket[size] > before) $('#feedback').textContent = size+' · '+trays(basket[size])+' in cart · '+(available[size]-basket[size])+' left';
+  }
   else $('#feedback').textContent = 'Unknown barcode. Use a code shown on a product.';
   scan.focus();
 };
@@ -508,6 +590,7 @@ $('#finish').onclick = async () => {
   tender.disabled = scan.disabled = $('#finish').disabled = true;
   try {
     const result = await api('admin/sale', {items: basket, cash, receipt, prices});
+    prepareReceipt(result, {...basket}, cash);
     updateCheckout(result);
     $('#feedback').textContent = 'Sale #' + result.receipt.slice(0,8) +
       ' · ' + money(result.total) + ' paid · Change ' + money(cash - result.total);
@@ -578,7 +661,7 @@ function renderPeriod(range) {
   $('#salesTotal').textContent = displayTotals(amounts.all);
   $('#channels').replaceChildren(...['counter','pickup'].map(key => {
     const label = document.createElement('span');
-    label.textContent = key === 'counter' ? 'Counter sales' : 'Approved pickups';
+    label.textContent = key === 'counter' ? 'Counter sales' : 'Paid pickups';
     const value = document.createElement('b');
     value.textContent = displayTotals(amounts[key]);
     label.append(value);
@@ -611,7 +694,7 @@ function renderPeriod(range) {
       row.append(line);
     }
     const payment = document.createElement('small');
-    payment.textContent = sale.pickup ? 'Pickup ' + sale.pickup + ' · Payment unrecorded' : 'Cash ' + format(sale.cash) + ' · Change ' + format(sale.cash - sale.total);
+    payment.textContent = (sale.pickup ? 'Pickup ' + sale.pickup + ' · ' : '') + 'Cash ' + format(sale.cash) + ' · Change ' + format(sale.cash - sale.total);
     const print = document.createElement('button');
     print.className = 'secondary-button';
     print.textContent = sale.pickup ? 'Print pickup record' : 'Print receipt';
@@ -680,4 +763,179 @@ reportButton.onclick = async () => {
   } finally {
     reportButton.disabled = false;
   }
+};
+
+function stamp(seconds) {
+  return new Date(seconds*1000).toLocaleString('en-PH', {
+    timeZone:'Asia/Manila', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'
+  });
+}
+function cents(input) {
+  const raw = input.value.trim();
+  return /^\d{1,7}(\.\d{1,2})?$/.test(raw) ? Math.round(Number(raw)*100) : null;
+}
+function viewTool(id) {
+  if (id !== 'settings') $('#passwordChange').reset();
+  for (const button of $('#tools').children) {
+    const selected = button.dataset.view === id;
+    button.setAttribute('aria-pressed', String(selected));
+    $('#'+button.dataset.view).hidden = !selected;
+  }
+}
+$('#tools').onclick = event => {
+  if (!event.target.dataset.view) return;
+  if (dirty()) {
+    $('#adminMessage').textContent = 'Save stock changes before switching tabs.';
+    return;
+  }
+  $('#adminMessage').textContent = '';
+  viewTool(event.target.dataset.view);
+  $('#tools').scrollIntoView({block:'nearest'});
+};
+$('#reload').onclick = () => adminAction(async () => renderAdmin(await api('admin')));
+function entry(title, text) {
+  const row = document.createElement('article');
+  const heading = document.createElement('strong');
+  heading.textContent = title;
+  const detail = document.createElement('small');
+  detail.textContent = text;
+  row.append(heading,detail);
+  return row;
+}
+function drawOperations(record) {
+  const held = record.requests.reduce((sum,r)=>sum+(r.status==='reserved'?r.count:0),0);
+  $('#held').textContent = total(record.stock)+' available · '+held+' held';
+  $('#tools button').textContent = 'Pickups ('+record.requests.length+')';
+  $('#balance').replaceChildren(...sizes.map(size => {
+    const reserved = record.requests.filter(r=>r.status==='reserved' && r.size===size).reduce((n,r)=>n+r.count,0);
+    return entry(size+' · '+trays(record.stock[size]+reserved), record.stock[size]+' available · '+reserved+' held');
+  }));
+  const signed = n => n>0 ? '+'+n : String(n);
+  $('#moves').replaceChildren(...record.movements.map(m => entry(
+    m.size+' · '+m.reason+' · '+(m.delta ? signed(m.delta)+' stock' : '')+
+    (m.held ? ' '+signed(m.held)+' held' : ''),
+    [stamp(m.created),m.actor,m.note].filter(Boolean).join(' · ')
+  )));
+  $('#counts').replaceChildren(...record.counts.map(c => entry(
+    stamp(c.created)+' · Difference '+money(c.counted-c.opening-c.paid),
+    'Opening '+money(c.opening)+' · Paid '+money(c.paid)+' · Counted '+money(c.counted)
+  )));
+  $('#legacy').replaceChildren(...record.legacy.map(r=>entry('Earlier pickup '+r.pickup,
+    money(r.total,r.currency)+' · Payment unknown, excluded from totals')));
+  cashSummary();
+}
+function cashSummary() {
+  const opening = cents($('#opening')), counted = cents($('#counted'));
+  const expected = dashboard.todayTotals.PHP + opening;
+  $('#variance').textContent = opening === null ? 'Enter opening cash.' :
+    'Expected '+money(expected)+(counted === null ? '' : ' · Difference '+money(counted-expected));
+}
+$('#opening').oninput = $('#counted').oninput = cashSummary;
+$('#saveCount').onclick = () => adminAction(async () => {
+  const opening = cents($('#opening')), counted = cents($('#counted'));
+  if (opening === null || counted === null) throw new Error('Enter both amounts in pesos.');
+  await api('admin/count',{opening,counted,day:dashboard.day,paid:dashboard.todayTotals.PHP});
+  $('#counted').value = '';
+  renderAdmin(await api('admin'));
+  $('#adminMessage').textContent = 'Cash count saved.';
+});
+
+$('#passwordChange').onsubmit = event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  adminAction(async () => {
+    const values = Object.fromEntries(new FormData(form));
+    if (values.new !== values.confirm) {
+      form.elements.namedItem('confirm').focus();
+      throw new Error('New passwords do not match.');
+    }
+    await api('admin/password', values);
+    form.reset();
+    adminDialog.close();
+    openLogin();
+    $('#loginMessage').textContent = 'Password changed. Sign in with your new password.';
+  });
+};
+
+for (const key of ['backup','labels']) {
+  $('#'+key).onclick = () => adminAction(async () => {
+    const response = await fetch('/api/admin/'+key);
+    if (!response.ok) throw Object.assign(new Error('Download failed. Try again.'), {status:response.status});
+    const file = document.createElement('a');
+    file.href = URL.createObjectURL(await response.blob());
+    file.download = key === 'backup' ? 'good-egg-'+Date.now()+'.sqlite3' : 'good-egg-barcodes.pdf';
+    file.click();
+    setTimeout(()=>URL.revokeObjectURL(file.href),60000);
+  });
+}
+
+function prepareReceipt(result, items, cash) {
+  const button = $('#lastSlip');
+  button.hidden = false;
+  button.onclick = () => {
+    const slip = $('#printSlip');
+    const heading = document.createElement('h2');
+    heading.textContent = 'Good Egg · Cash receipt';
+    slip.replaceChildren(heading);
+    const lines = [
+      '#'+result.receipt.slice(0,8),
+      new Date(result.soldAt*1000).toLocaleString('en-PH',{timeZone:'Asia/Manila'}),
+      ...Object.entries(items).map(([size,qty])=>size+' · '+qty+' × '+money(result.soldPrices[size])+' = '+money(qty*result.soldPrices[size])),
+      'Total '+money(result.total), 'Cash '+money(cash), 'Change '+money(cash-result.total)
+    ];
+    for (const text of lines) {
+      const line = document.createElement('div');
+      line.textContent = text;
+      slip.append(line);
+    }
+    slip.classList.add('ready');
+    window.print();
+  };
+}
+
+reserveDialog.addEventListener('close', () => {
+  $('#customer').value = $('#phone').value = '';
+});
+
+function resetClosing() {
+  $('#closeResult').replaceChildren();
+  $('#printClose').hidden = true;
+}
+$('#closeDate').oninput = resetClosing;
+$('#getClose').onclick = () => adminAction(async () => {
+  resetClosing();
+  const date = $('#closeDate').value;
+  const report = await api('admin/closing', {date});
+  if (!adminDialog.open || date !== $('#closeDate').value) return;
+  const {counter, pickup, transactions, count} = report;
+  const paid = counter + pickup;
+  const output = $('#closeResult');
+  output.append(entry('Good Egg · Daily closing', date+' · Manila · '+transactions+' paid transactions'));
+  const line = (label,amount) => {
+    const row = document.createElement('div');
+    const value = document.createElement('strong');
+    value.textContent = amount === null ? '—' : money(amount);
+    row.append(label,value);
+    output.append(row);
+  };
+  line('Counter sales',counter);
+  line('Paid pickups',pickup);
+  line('Total paid',paid);
+  line('Opening cash',count?.opening ?? null);
+  line('Expected cash',count ? count.opening+paid : null);
+  line('Cash counted',count?.counted ?? null);
+  const current = count && count.paid === paid;
+  line('Difference',current ? count.counted-count.opening-paid : null);
+  const note = document.createElement('p');
+  note.textContent = count ? 'Last count · '+stamp(count.created)+(current ? '' : ' · Sales changed after this count. Recount needed.') : 'No saved cash count for this date.';
+  output.append(note);
+  $('#printClose').hidden = false;
+});
+$('#printClose').onclick = () => {
+  const slip = $('#printSlip');
+  slip.replaceChildren($('#closeResult').cloneNode(true));
+  slip.firstChild.removeAttribute('id');
+  slip.firstChild.className = 'closingCopy';
+  slip.classList.add('ready');
+  window.print();
 };
