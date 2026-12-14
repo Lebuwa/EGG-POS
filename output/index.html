@@ -122,9 +122,18 @@
   <dialog class="app-dialog" id="salesHistory" aria-labelledby="salesTitle">
     <div class="panel">
       <div class="panel-head"><h3 id="salesTitle">Sales history</h3><button class="close" id="closeHistory" aria-label="Close sales history">×</button></div>
-      <p class="preview-note">Checkout sales and approved pickups · Manila time</p>
-      <strong id="salesTotal"></strong>
-      <button class="save" id="downloadReport">Download PDF</button>
+      <div id="periods" role="group" aria-label="Reporting period">
+        <button data-range="day">Today</button><button data-range="week">This week</button>
+        <button data-range="month">This month</button><button data-range="all">All time</button>
+      </div>
+      <section id="summary" hidden>
+        <div class="sales-summary"><span id="saleStats"></span><strong id="salesTotal" aria-live="polite"></strong></div>
+        <div id="channels"></div>
+        <h4>Trays sold by size</h4>
+        <div id="mix"></div>
+        <p class="preview-note">Manila time · Weeks start Monday. Approved pickups count toward sales. Pickup payments are unrecorded.</p>
+      </section>
+      <button class="secondary-button historyButtonExport" id="downloadReport">Download all sales (PDF)</button>
       <p role="status" id="reportMessage"></p>
       <div id="saleRows"></div>
     </div>
@@ -152,6 +161,7 @@
       </div>
     </div>
   </dialog>
+  <section id="printSlip" hidden></section>
   <script src="/app.js" defer></script>
 </body>
 </html>

@@ -64,6 +64,12 @@ On a fresh database, expect 24 trays and ₱0 in sales. Use sample data only.
 
 These are starting prices for a new database.
 
+## Review sales and print receipts
+
+Open **Sales history & PDF** from the admin panel or checkout. Choose Today, This week (Monday onward), This month or All time. Dates follow Manila time. The bars show each size's share of trays sold. Sales include approved pickups, even if payment has not been confirmed.
+
+Choose **Print receipt** under a cash sale or **Print pickup record** under an approved request. Select a printer or Save as PDF in the browser. The separate **Download all sales (PDF)** button always exports the entire history regardless of the selected period.
+
 ## Prototype priorities before launch
 
 - Verify concurrent checkout and pickup approvals on both backends.

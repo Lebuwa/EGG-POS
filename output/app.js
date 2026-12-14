@@ -546,43 +546,116 @@ salesDialog.oncancel = event => {
   event.preventDefault();
   closeDialog(salesDialog);
 };
+let historySales = [];
+let historyRequest = 0;
+function clearSlip() {
+  $('#printSlip').classList.remove('ready');
+  $('#printSlip').replaceChildren();
+}
+window.addEventListener('afterprint', clearSlip);
+
+function renderPeriod(range) {
+  for (const button of $('#periods').children) {
+    button.setAttribute('aria-pressed', String(button.dataset.range === range));
+  }
+  // Manila uses UTC+8 year-round. Shift before calculating calendar boundaries.
+  const offset = 8 * 3600000;
+  const start = new Date(Date.now() + offset);
+  start.setUTCHours(0,0,0,0);
+  if (range === 'week') start.setUTCDate(start.getUTCDate() - (start.getUTCDay()+6)%7);
+  if (range === 'month') start.setUTCDate(1);
+  const sales = historySales.filter(sale => range === 'all' || sale.created*1000 >= start.getTime()-offset);
+  const quantities = Object.fromEntries(sizes.map(size => [size,0]));
+  const amounts = {all:{}, counter:{}, pickup:{}};
+  for (const sale of sales) {
+    for (const size of sizes) quantities[size] += sale.items[size] || 0;
+    for (const group of [amounts.all, sale.pickup ? amounts.pickup : amounts.counter]) {
+      group[sale.currency] = (group[sale.currency] || 0) + sale.total;
+    }
+  }
+  const count = total(quantities);
+  $('#saleStats').textContent = sales.length + (sales.length === 1 ? ' sale' : ' sales') + ' · ' + trays(count);
+  $('#salesTotal').textContent = displayTotals(amounts.all);
+  $('#channels').replaceChildren(...['counter','pickup'].map(key => {
+    const label = document.createElement('span');
+    label.textContent = key === 'counter' ? 'Counter sales' : 'Approved pickups';
+    const value = document.createElement('b');
+    value.textContent = displayTotals(amounts[key]);
+    label.append(value);
+    return label;
+  }));
+  $('#mix').replaceChildren(...sizes.map(size => {
+    const line = document.createElement('div');
+    const bar = document.createElement('progress');
+    bar.max = count || 1;
+    bar.value = quantities[size];
+    bar.setAttribute('aria-label', size + ' trays');
+    const value = document.createElement('b');
+    value.textContent = quantities[size];
+    line.append(size,bar,value);
+    return line;
+  }));
+  $('#reportMessage').textContent = sales.length ? '' : 'No sales for this period.';
+  const rows = sales.map(sale => {
+    const row = document.createElement('article');
+    const format = value => money(value, sale.currency);
+    const heading = document.createElement('strong');
+    heading.textContent = '#' + sale.receipt.slice(0,8) + ' · ' + format(sale.total);
+    const date = document.createElement('small');
+    date.textContent = sale.date;
+    row.append(heading, date);
+    for (const [size, qty] of Object.entries(sale.items)) {
+      const line = document.createElement('div');
+      line.textContent = size + ' · ' + qty + ' × ' + format(sale.prices[size]) +
+        ' = ' + format(qty * sale.prices[size]);
+      row.append(line);
+    }
+    const payment = document.createElement('small');
+    payment.textContent = sale.pickup ? 'Pickup ' + sale.pickup + ' · Payment unrecorded' : 'Cash ' + format(sale.cash) + ' · Change ' + format(sale.cash - sale.total);
+    const print = document.createElement('button');
+    print.className = 'secondary-button';
+    print.textContent = sale.pickup ? 'Print pickup record' : 'Print receipt';
+    print.onclick = () => {
+      const title = document.createElement('h2');
+      title.textContent = sale.pickup ? 'Good Egg · Pickup record' : 'Good Egg · Cash receipt';
+      const slip = $('#printSlip');
+      slip.replaceChildren(title, ...Array.from(row.children).slice(0,-1).map(node => node.cloneNode(true)));
+      slip.classList.add('ready');
+      window.print();
+    };
+    row.append(payment,print);
+    return row;
+  });
+  $('#saleRows').replaceChildren(...rows);
+}
+$('#periods').onclick = event => {
+  if (event.target.dataset.range && !$('#summary').hidden) renderPeriod(event.target.dataset.range);
+};
+
 salesDialog.onclose = () => {
+  historyRequest++;
+  historySales = [];
+  clearSlip();
+  $('#summary').hidden = true;
+  $('#channels').replaceChildren();
+  $('#mix').replaceChildren();
+  $('#saleStats').textContent = '';
   $('#saleRows').replaceChildren();
   $('#salesTotal').textContent = '';
 };
 
 async function showHistory() {
+  const requestId = ++historyRequest;
   reportButton.disabled = true;
   $('#reportMessage').textContent = 'Loading sales…';
   salesDialog.showModal();
   salesDialog.scrollTop = 0;
   try {
     const report = await api('admin/sales');
-    if (!salesDialog.open) return;
-    const totals = displayTotals(report.totals);
-    const count = report.sales.length;
-    $('#salesTotal').textContent = [count + (count === 1 ? ' sale' : ' sales'), totals].join(' · ');
-    $('#reportMessage').textContent = count ? '' : 'Approved pickups and completed checkout sales will appear here.';
-    const rows = report.sales.map(sale => {
-      const row = document.createElement('article');
-      const format = value => money(value, sale.currency);
-      const heading = document.createElement('strong');
-      heading.textContent = '#' + sale.receipt.slice(0,8) + ' · ' + format(sale.total);
-      const date = document.createElement('small');
-      date.textContent = sale.date;
-      row.append(heading, date);
-      for (const [size, qty] of Object.entries(sale.items)) {
-        const line = document.createElement('div');
-        line.textContent = size + ' · ' + qty + ' × ' + format(sale.prices[size]) +
-          ' = ' + format(qty * sale.prices[size]);
-        row.append(line);
-      }
-      const payment = document.createElement('small');
-      payment.textContent = sale.pickup ? 'Pickup ' + sale.pickup + ' · Payment unrecorded' : 'Cash ' + format(sale.cash) + ' · Change ' + format(sale.cash - sale.total);
-      row.append(payment);
-      return row;
-    });
-    $('#saleRows').replaceChildren(...rows);
+    if (!salesDialog.open || requestId !== historyRequest) return;
+    historySales = report.sales;
+    $('#summary').hidden = false;
+    renderPeriod('day');
     reportButton.disabled = false;
   } catch (error) {
     showMessage('#reportMessage', error);
