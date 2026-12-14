@@ -1,34 +1,49 @@
 # Good Egg POS
 
-Responsive egg availability page and browser point of sale prototype. Customers can check availability by size and request pickup. Admins can edit stock, approve pickup requests, record in-person sales, review PHP sales totals, and download a sales PDF.
+**Prototype in development.** Run it on your laptop to try customer pickups, inventory editing, barcode checkout and sales reports. Cloudflare is optional until launch.
 
-## Cloudflare Pages and D1
+## Start in VS Code
 
-The repository is prepared for Cloudflare Pages Functions with D1 shared storage. Static UI files are in `output/`, API routes are in `functions/`, and ordered D1 migrations are in `migrations/`.
+Install Git and Python 3.11 or later. Open **Terminal → New Terminal** and run these commands once if you don't already have a copy.
 
-1. In Cloudflare, create a Pages project connected to `Lebuwa/EGG-POS` and deploy the `main` branch. Set the build command to blank and the output directory to `output`.
-2. Create a D1 database named `good-egg-pos`. Copy `wrangler.toml.example` to `wrangler.toml` and replace `REPLACE_WITH_YOUR_D1_DATABASE_ID` with the ID Cloudflare gives you. The real config file is ignored by Git because the ID belongs to your Cloudflare account.
-3. Bind that database to the Pages project as `DB` under **Settings → Functions → D1 database bindings** for production (and preview if needed).
-4. Apply the schema and seed data with Wrangler from this repository: `npx wrangler d1 migrations apply good-egg-pos --remote`.
-5. In Pages **Settings → Variables and Secrets**, set `ADMIN_PASSWORD` and `SESSION_SECRET` as secrets for production. Use a strong, unique admin password and never commit either value.
-6. Trigger a new Pages deployment after setting the binding and secrets.
+```sh
+git clone https://github.com/Lebuwa/EGG-POS.git
+cd EGG-POS
+code .
+```
 
-The Pages Functions protect admin APIs with an HTTP-only secure session cookie, same-origin POST checks, and login rate limiting. Customer stock and pickup endpoints remain public. D1 contains the shared inventory, pickup requests, sales records, and login attempt limits.
+If the code command is unavailable, use **File → Open Folder** and select EGG-POS. Run the remaining commands from the folder containing server.py.
 
-### Local preview
+### Windows
 
-Install Node.js and Wrangler. Copy `wrangler.toml.example` to `wrangler.toml`, fill in the D1 ID, add `ADMIN_PASSWORD` and `SESSION_SECRET` to the ignored `.dev.vars` file, then run `npx wrangler pages dev output`.
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe server.py --set-password
+.\.venv\Scripts\python.exe server.py
+```
 
-## Laptop-only Python version
+### macOS or Linux
 
-The original Python/SQLite prototype remains available for offline evaluation:
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python server.py --set-password
+.venv/bin/python server.py
+```
 
-1. Install Python 3.11 or newer.
-2. Install dependencies with `python3 -m pip install -r requirements.txt`.
-3. Set the local admin password with `python3 server.py --set-password`.
-4. Start it with `python3 server.py` and open `http://localhost:3000`.
+Enter a unique password of 16–256 characters twice when prompted. Typing stays hidden. Open [localhost:3000](http://localhost:3000) on the same laptop. Keep the terminal open. Stop with Ctrl+C and repeat only the last command to restart. Opening index.html directly skips the API.
 
-Its database and password hash are stored under `work/good-egg/`, which is excluded from Git.
+SQLite saves local records in `work/good-egg/`. Keep this folder and `.venv/` out of commits. Use browser device emulation to review the mobile layout.
+
+## Walk through a sample sale
+
+On a fresh database, expect 24 trays and ₱0 in sales. Use sample data only.
+
+1. Open **Ready for pickup today**. Request two Medium trays and note the pickup code.
+2. Open **Admin access** and approve that code. Medium should drop from eight to six. Today's sales should increase by ₱200. Approval currently counts as a sale even before payment is collected.
+3. In the POS, scan 1003 with a USB keyboard scanner or select one Large tray manually. Enter ₱150 cash. Expect ₱40 change and ₱310 in sales for the day.
+4. Check both entries in sales history and download the PDF. At midnight in Manila the daily total starts over. History is retained.
 
 ## Sample prices
 
@@ -39,4 +54,51 @@ Its database and password hash are stored under `work/good-egg/`, which is exclu
 | Large | 1003 | PHP 110 |
 | Extra Large | 1004 | PHP 120 |
 
-Prices are prototype values in `server.py` and `functions/api/[[path]].js`. Keep regular D1 backups before using the system for real sales.
+Prices are prototype values in `server.py` and `functions/api/[[path]].js`.
+
+## Prototype priorities before launch
+
+- Prevent repeated taps or simultaneous approvals from deducting stock twice.
+- Keep the cart visible during scanning and show quantity, amount due and change together.
+- Distinguish approved pickups from collected payments in reports.
+- Review mobile checkout, sold-out sizes and PDF totals with sample transactions.
+
+## Optional local Cloudflare preview
+
+To work on Pages Functions instead of Python, install a supported Node.js LTS version. In VS Code duplicate `wrangler.toml.example` as `wrangler.toml`. For local simulation use `00000000-0000-0000-0000-000000000000` as the database ID. Duplicate `.dev.vars.example` as `.dev.vars` and replace both placeholders with distinct private values. Generate a random session secret locally with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. Keep both local files out of Git.
+
+```sh
+npx wrangler@4 d1 migrations apply good-egg-pos --local
+npx wrangler@4 pages dev output
+```
+
+Open the localhost address Wrangler prints. Local D1, Python SQLite and hosted D1 are separate databases. Records do not sync automatically.
+
+## Cloudflare Pages and D1 launch guide
+
+**Stop here while the prototype is private.** A Pages deployment can create a publicly accessible URL. A password on the admin screen protects only the seller tools.
+
+1. When ready, open [Cloudflare](https://dash.cloudflare.com/) and create a D1 database named `good-egg-pos` under **Storage & databases → D1**. Copy its database ID into the local `wrangler.toml` in place of the example ID.
+2. From the repository root, authenticate Wrangler and apply the migrations below. Confirm the target database before accepting. The migrations create tables and sample inventory. Back up any existing records first.
+
+```sh
+npx wrangler@4 login
+npx wrangler@4 d1 migrations apply good-egg-pos --remote
+```
+
+3. In **Workers & Pages**, create a Pages application and choose Git import. Signing in with GitHub alone does not connect a repository. Grant Cloudflare access to **Lebuwa/EGG-POS** and select it.
+
+| Pages setting | Value |
+| --- | --- |
+| Production branch | main |
+| Framework preset | None |
+| Root directory | Repository root |
+| Build command | Leave blank |
+| Build output directory | output |
+
+4. Under project settings, add a production **D1 database binding** named `DB` pointing to `good-egg-pos`. The ignored local Wrangler file does not configure the Git deployment. Use a separate database for previews.
+5. Under **Variables and Secrets**, add encrypted production secrets `ADMIN_PASSWORD` and `SESSION_SECRET`. Use fresh independent values. Never put them in GitHub source or the browser JavaScript.
+6. Deploy or redeploy after saving the settings. Review automatic deployments before pushing future changes to main.
+7. Before sharing the URL, check `/api/stock` for all four sizes and confirm `/api/admin` returns 401 while signed out. Review the sample workflow on a staging database. Set actual quantities and prices before taking real orders.
+
+If stock fails to load, check the DB binding, migration target and deployment logs. If admin access is unconfigured, check both production secrets and redeploy. See [Pages bindings](https://developers.cloudflare.com/pages/functions/bindings/) and [D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/).
