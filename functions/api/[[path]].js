@@ -82,11 +82,12 @@ async function readBody(request) {
 async function snapshot(db) {
   const [rows, metadata] = await db.batch([
     db.prepare('SELECT size, count FROM stock'),
-    db.prepare('SELECT version FROM meta WHERE id = 1'),
+    db.prepare('SELECT version, prices FROM meta WHERE id = 1'),
   ]);
   const meta = metadata.results[0];
   return {
     stock: Object.fromEntries(rows.results.map(row => [row.size, row.count])),
+    prices: meta?.prices ? JSON.parse(meta.prices) : PRICES,
     version: meta?.version ?? 0,
   };
 }
@@ -113,7 +114,6 @@ async function adminSnapshot(db) {
   ]);
   return {
     ...inventory,
-    prices: PRICES,
     totals: { PHP: 0, ...allTotals },
     todayTotals: { PHP: 0, ...todayTotals },
   };
@@ -272,7 +272,11 @@ async function handle(request, env) {
   if (path === '/api/logout') return json({}, 200, { 'Set-Cookie': sessionCookie() });
 
   if (path === '/api/admin/stock') {
-    const { stock, version } = body;
+    const { stock, version, prices } = body;
+    if (!prices || Object.keys(prices).length !== 4 || SIZES.some(size =>
+      !Number.isInteger(prices[size]) || prices[size] < 1 || prices[size] > 9999999)) {
+      return json({ error: 'Check the price per tray.' }, 400);
+    }
     if (!stock || Object.keys(stock).sort().join('|') !== [...SIZES].sort().join('|') || !Number.isInteger(version) ||
       Object.values(stock).some(count => !Number.isInteger(count) || count < 0 || count > MAX_STOCK)) {
       return json({ error: 'Enter a valid tray count for each size.' }, 400);
@@ -281,7 +285,7 @@ async function handle(request, env) {
     const values = SIZES.map(size => stock[size]);
     const update = env.DB.prepare(`UPDATE stock SET count = CASE size ${cases} END WHERE size IN (${SIZES.map(() => '?').join(',')}) AND (SELECT version FROM meta WHERE id = 1) = ?`)
       .bind(...values, ...SIZES, version);
-    const bump = env.DB.prepare('UPDATE meta SET version = version + 1 WHERE id = 1 AND version = ?').bind(version);
+    const bump = env.DB.prepare('UPDATE meta SET version = version + 1, prices = ? WHERE id = 1 AND version = ?').bind(JSON.stringify(prices), version);
     const result = await env.DB.batch([update, bump]);
     if (result[1].meta.changes === 0) return json({ error: 'Stock changed. Reopen the editor and try again.' }, 409);
     return json(await snapshot(env.DB));
@@ -292,7 +296,11 @@ async function handle(request, env) {
     if (typeof receipt !== 'string' || !/^[0-9a-f]{32}$/.test(receipt) || !validInventory(items)) {
       return json({ error: 'Check the items in this sale.' }, 400);
     }
-    const total = Object.entries(items).reduce((sum, [size, count]) => sum + PRICES[size] * count, 0);
+    const {prices, version} = await snapshot(env.DB);
+    if (SIZES.some(size => body.prices?.[size] !== prices[size])) {
+      return json({ error: 'Prices changed. Review the new total.' }, 409);
+    }
+    const total = Object.entries(items).reduce((sum, [size, count]) => sum + prices[size] * count, 0);
     if (!Number.isInteger(cash) || cash < total || cash > 999999999) return json({ error: 'Check the cash amount.' }, 400);
     const previous = await env.DB.prepare('SELECT * FROM sales WHERE receipt = ?').bind(receipt).first();
     if (previous) {
@@ -303,8 +311,8 @@ async function handle(request, env) {
     // A concurrent retry must hit the unique receipt constraint even if stock ran out.
     const createSale = env.DB.prepare(`INSERT INTO sales(receipt, items, total, cash, created, currency, prices, pickup)
       SELECT ?, ?, ?, ?, ?, 'PHP', ?, NULL
-      WHERE (${availability.sql}) = ? OR EXISTS (SELECT 1 FROM sales WHERE receipt = ?)`)
-      .bind(receipt, JSON.stringify(items), total, cash, now(), JSON.stringify(PRICES), ...availability.values, Object.keys(items).length, receipt);
+      WHERE (SELECT version FROM meta WHERE id=1) = ? AND (${availability.sql}) = ? OR EXISTS (SELECT 1 FROM sales WHERE receipt = ?)`)
+      .bind(receipt, JSON.stringify(items), total, cash, now(), JSON.stringify(prices), version, ...availability.values, Object.keys(items).length, receipt);
     const cases = Object.entries(items).map(([size]) => `WHEN '${size}' THEN ?`).join(' ');
     const quantities = Object.values(items);
     const decrement = env.DB.prepare(`UPDATE stock SET count = count - CASE size ${cases} END WHERE size IN (${Object.keys(items).map(() => '?').join(',')}) AND EXISTS (SELECT 1 FROM sales WHERE receipt = ?)`)
@@ -335,13 +343,14 @@ async function handle(request, env) {
       return json({});
     }
     const receipt = crypto.randomUUID().replaceAll('-', '');
+    const {prices, version} = await snapshot(env.DB);
     const requestAsItems = { [requestRow.size]: requestRow.count };
     const availability = availabilityCondition(requestAsItems);
     const createSale = env.DB.prepare(`INSERT INTO sales(receipt, items, total, cash, created, currency, prices, pickup)
       SELECT ?, ?, ?, NULL, ?, 'PHP', ?, code FROM requests
-      WHERE code = ? AND status = 'pending' AND created >= ? AND (${availability.sql}) = 1`)
-      .bind(receipt, JSON.stringify(requestAsItems), PRICES[requestRow.size] * requestRow.count, now(),
-        JSON.stringify({ [requestRow.size]: PRICES[requestRow.size] }), code, now() - 86400, ...availability.values);
+      WHERE code = ? AND status = 'pending' AND created >= ? AND (SELECT version FROM meta WHERE id=1) = ? AND (${availability.sql}) = 1`)
+      .bind(receipt, JSON.stringify(requestAsItems), prices[requestRow.size] * requestRow.count, now(),
+        JSON.stringify({ [requestRow.size]: prices[requestRow.size] }), code, now() - 86400, version, ...availability.values);
     const decrement = env.DB.prepare('UPDATE stock SET count = count - ? WHERE size = ? AND (SELECT COUNT(*) FROM sales WHERE receipt = ?) = 1')
       .bind(requestRow.count, requestRow.size, receipt);
     const mark = env.DB.prepare("UPDATE requests SET status = 'approved' WHERE code = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM sales WHERE receipt = ?)")

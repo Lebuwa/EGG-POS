@@ -86,8 +86,10 @@
         <output id="draftTotal" aria-live="polite"></output>
       </div>
       <div id="stockEditors"></div>
+      <fieldset id="priceFields" aria-label="Price per tray in pesos"></fieldset>
+      <p class="preview-note">Prices are per tray in PHP. Pickups use the price at approval.</p>
       <p class="dialog-message" id="adminMessage" role="status"></p>
-      <button class="save" id="saveStock">Save availability</button>
+      <button class="save" id="saveStock">Save stock &amp; prices</button>
       <section class="admin-review" aria-labelledby="requestHeading">
         <strong id="requestHeading">Pickup requests</strong>
         <ul id="pickupRequests"></ul>
@@ -133,14 +135,15 @@
       <div class="sales-summary"><span>Sales today · Philippine time</span><strong id="runningTotal" aria-live="polite"></strong></div>
       <div class="register">
         <section>
-          <form id="scanForm"><input id="scan" aria-label="Tray barcode" placeholder="Scan or type a barcode" autocomplete="off" autofocus><button class="secondary-button">Add</button></form>
+          <form id="scanForm"><input id="scan" aria-label="Tray barcode" placeholder="Scan or type a barcode" autocomplete="off"><button class="secondary-button">Add</button></form>
           <div id="products"></div>
         </section>
         <section>
-          <div class="fieldlabel">Current sale</div>
+          <div class="fieldlabel">Current sale <span id="saleCount"></span></div>
           <div id="cart"></div>
-          <div class="bill"><strong>Cart total</strong><strong id="amount"></strong></div>
+          <div class="bill"><strong>Amount due</strong><strong id="amount"></strong></div>
           <label class="bill">Cash received <input id="tender" inputmode="decimal" placeholder="0.00"></label>
+          <div id="quickCash"><button value="exact">Exact</button><button value="100">₱100</button><button value="500">₱500</button><button value="1000">₱1,000</button></div>
           <div class="bill">Change <output id="change"></output></div>
           <button class="save" id="finish">Complete cash sale</button>
           <button class="secondary-button historyButton" id="posHistory">Sales history &amp; PDF</button>

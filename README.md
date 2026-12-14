@@ -36,6 +36,14 @@ Enter a unique password of 16–256 characters twice when prompted. Typing stays
 
 SQLite saves local records in `work/good-egg/`. Keep this folder and `.venv/` out of commits. Use browser device emulation to review the mobile layout.
 
+## Change tray prices
+
+Open **Admin access** and edit the peso amount for each size below the stock controls. Select **Save stock & prices** before opening checkout. Prices support two decimal places. Existing sales retain their original prices. Pending pickups use the price when approved.
+
+The register highlights sizes down to two trays or fewer. Use **Exact** for the amount due or select a cash denomination to calculate change. If prices change during checkout, review the updated total and reenter cash.
+
+Restart the Python server to upgrade local SQLite automatically. For existing Wrangler previews, apply migration 0008 with the local migration command below before restarting. Hosted D1 also needs migration 0008 before using this version.
+
 ## Walk through a sample sale
 
 On a fresh database, expect 24 trays and ₱0 in sales. Use sample data only.
@@ -54,11 +62,11 @@ On a fresh database, expect 24 trays and ₱0 in sales. Use sample data only.
 | Large | 1003 | PHP 110 |
 | Extra Large | 1004 | PHP 120 |
 
-Prices are prototype values in `server.py` and `functions/api/[[path]].js`.
+These are starting prices for a new database.
 
 ## Prototype priorities before launch
 
-- Prevent repeated taps or simultaneous approvals from deducting stock twice.
+- Verify concurrent checkout and pickup approvals on both backends.
 - Keep the cart visible during scanning and show quantity, amount due and change together.
 - Distinguish approved pickups from collected payments in reports.
 - Review mobile checkout, sold-out sizes and PDF totals with sample transactions.

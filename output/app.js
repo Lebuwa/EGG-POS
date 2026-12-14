@@ -170,6 +170,10 @@ $('#confirmReserve').onclick = async event => {
 function renderAdmin(record) {
   $('#adminSalesTotal').textContent = displayTotals(record.todayTotals);
   renderStock(record.stock);
+  savedPrices = record.prices;
+  $('#priceFields').innerHTML = sizes.map((size,i) =>
+    '<label>' + size + '<span>₱ <input id="price' + i + '" inputmode="decimal" maxlength="8" value="' +
+    (savedPrices[size]/100).toFixed(2) + '"></span></label>').join('');
   draftOriginal = record.stock;
   draftVersion = record.version;
   draft = { ...draftOriginal };
@@ -210,6 +214,20 @@ function renderAdmin(record) {
   renderDraft();
 }
 
+let savedPrices;
+function readPrices() {
+  return Object.fromEntries(sizes.map((size,i) => {
+    const value = $('#price'+i).value.trim();
+    const cents = /^\d{1,5}(\.\d{1,2})?$/.test(value) ? Math.round(Number(value)*100) : 0;
+    return [size,cents];
+  }));
+}
+function dirty() {
+  const next = readPrices();
+  return sizes.some(size => draft[size] !== draftOriginal[size] || next[size] !== savedPrices[size]);
+}
+$('#priceFields').oninput = renderDraft;
+
 function renderDraft() {
   for (const size of sizes) {
     $('[data-count="' + size + '"]').textContent = trays(draft[size]);
@@ -217,7 +235,7 @@ function renderDraft() {
     $('[data-size="' + size + '"][data-change="1"]').disabled = draft[size] === maxStock;
   }
   $('#draftTotal').textContent = trays(total(draft)) + ' total';
-  $('#saveStock').disabled = sizes.every(size => draft[size] === draftOriginal[size]);
+  $('#saveStock').disabled = adminBusy || !dirty();
 }
 
 function openLogin() {
@@ -279,6 +297,7 @@ async function adminAction(action) {
   adminBusy = true;
   $('#adminMessage').textContent = '';
   const busyButtons = adminDialog.querySelectorAll('button:not(#closePanel):not(:disabled)');
+  $('#priceFields').disabled = true;
   busyButtons.forEach(button => { button.disabled = true; });
   try {
     await action();
@@ -289,6 +308,7 @@ async function adminAction(action) {
       $('#loginMessage').textContent = 'Your session expired. Sign in again.';
     } else showMessage('#adminMessage', error);
   } finally {
+    $('#priceFields').disabled = false;
     adminBusy = false;
     busyButtons.forEach(button => { button.disabled = false; });
     if (draft) renderDraft();
@@ -297,11 +317,14 @@ async function adminAction(action) {
 
 $('#saveStock').onclick = () => adminAction(async () => {
   try {
-    const record = await api('admin/stock', { stock: draft, version: draftVersion });
+    const prices = readPrices();
+    if (sizes.some(size => !prices[size])) throw new Error('Enter ₱0.01 to ₱99,999.99 per tray, with up to two decimal places.');
+    const record = await api('admin/stock', { stock: draft, prices, version: draftVersion });
+    savedPrices = record.prices;
     draftOriginal = record.stock;
     draftVersion = record.version;
     renderStock(record.stock);
-    $('#adminMessage').textContent = 'Availability saved.';
+    $('#adminMessage').textContent = 'Stock and prices saved.';
   } catch (error) {
     if (error.status === 409) renderAdmin(await api('admin'));
     throw error;
@@ -310,8 +333,8 @@ $('#saveStock').onclick = () => adminAction(async () => {
 
 function reviewRequest(code, approve) {
   return adminAction(async () => {
-    if (sizes.some(size => draft[size] !== draftOriginal[size])) {
-      throw new Error('Save your stock changes before reviewing a request.');
+    if (dirty()) {
+      throw new Error('Save your stock and price changes before reviewing a request.');
     }
     await api('admin/review', { code, approve });
     renderAdmin(await api('admin'));
@@ -323,6 +346,7 @@ adminDialog.addEventListener('close', () => {
   if (adminDialog.open) return;
   $('#pickupRequests').replaceChildren();
   $('#stockEditors').replaceChildren();
+  $('#priceFields').replaceChildren();
   $('#draftTotal').textContent = '';
   $('#adminMessage').textContent = '';
   draft = null;
@@ -375,8 +399,8 @@ function newReceipt() {
 
 async function startCheckout() {
   if (pending || !adminDialog.open || !draft) return;
-  if (sizes.some(size => draft[size] !== draftOriginal[size])) {
-    $('#adminMessage').textContent = 'Save your stock changes first.';
+  if (dirty()) {
+    $('#adminMessage').textContent = 'Save your stock and price changes first.';
     return;
   }
   await adminAction(async () => {
@@ -388,7 +412,7 @@ async function startCheckout() {
     drawCart();
     adminDialog.close();
     pos.showModal();
-    scan.focus();
+    if (matchMedia('(pointer:fine)').matches) scan.focus();
   });
 }
 
@@ -403,7 +427,7 @@ function adjust(size, delta) {
   else delete basket[size];
   $('#feedback').textContent = '';
   drawCart();
-  scan.focus({preventScroll:true});
+  if (matchMedia('(pointer:fine)').matches) scan.focus({preventScroll:true});
 }
 
 function drawCart() {
@@ -415,6 +439,7 @@ function drawCart() {
     const tile = document.createElement('button');
     tile.innerHTML = '<strong>' + size + '</strong><b>' + money(prices[size]) +
       '</b><small>' + codes[i] + ' · ' + Math.max(0,left) + ' left</small>';
+    if (left <= 2) tile.classList.add('low');
     tile.disabled = left <= 0;
     tile.onclick = () => adjust(size, 1);
     $('#products').append(tile);
@@ -442,8 +467,12 @@ function calculate() {
   const total = Object.entries(basket).reduce((sum,[size,count]) => sum + prices[size]*count,0);
   const cash = /^\d{1,7}(\.\d{1,2})?$/.test(tender.value.trim())
     ? Math.round(Number(tender.value)*100) : -1;
+  $('#saleCount').textContent = trays(Object.values(basket).reduce((n,q)=>n+q,0));
+  $('#quickCash').querySelectorAll('button').forEach(button => {
+    button.disabled = !!pending || !total || (button.value !== 'exact' && Number(button.value)*100 < total);
+  });
   $('#amount').textContent = money(total);
-  $('#change').textContent = cash >= total && total ? money(cash-total) : '—';
+  $('#change').textContent = total && cash >= 0 ? (cash < total ? 'Short ' + money(total-cash) : money(cash-total)) : '—';
   $('#finish').disabled = !!pending || !total || cash < total ||
     sizes.some(size => basket[size] > available[size]);
   return {cash,total};
@@ -463,15 +492,22 @@ $('#scanForm').onsubmit = event => {
   else $('#feedback').textContent = 'Unknown barcode. Use a code shown on a product.';
   scan.focus();
 };
+$('#quickCash').onclick = event => {
+  if (pending || !event.target.matches('button')) return;
+  const value = event.target.value;
+  tender.value = value === 'exact' ? (calculate().total/100).toFixed(2) : value;
+  calculate();
+};
 tender.oninput = calculate;
 $('#finish').onclick = async () => {
   const {cash,total} = calculate();
   if ($('#finish').disabled) return;
   pending = true;
+  calculate();
   $('#posHistory').disabled = true;
   tender.disabled = scan.disabled = $('#finish').disabled = true;
   try {
-    const result = await api('admin/sale', {items: basket, cash, receipt});
+    const result = await api('admin/sale', {items: basket, cash, receipt, prices});
     updateCheckout(result);
     $('#feedback').textContent = 'Sale #' + result.receipt.slice(0,8) +
       ' · ' + money(result.total) + ' paid · Change ' + money(cash - result.total);
@@ -487,8 +523,10 @@ $('#finish').onclick = async () => {
     }
     showMessage('#feedback',error);
     if (error.status === 409) {
-      await refreshStock();
-      if (stock) available = stock;
+      try {
+        updateCheckout(await api('admin'));
+        tender.value = '';
+      } catch { $('#feedback').textContent = 'Reopen checkout to refresh stock and prices.'; }
     }
   } finally {
     pending = false;

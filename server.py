@@ -48,13 +48,15 @@ def initialize():
             );
             CREATE TABLE IF NOT EXISTS stock (size TEXT PRIMARY KEY, count INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY, version INTEGER NOT NULL);
-            INSERT OR IGNORE INTO meta VALUES (1, 0);
+            INSERT OR IGNORE INTO meta(id, version) VALUES (1, 0);
             CREATE TABLE IF NOT EXISTS requests (
                 code TEXT PRIMARY KEY, size TEXT NOT NULL, count INTEGER NOT NULL,
                 created INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
             );
         """)
         db.execute("BEGIN IMMEDIATE")
+        if "prices" not in {row["name"] for row in db.execute("PRAGMA table_info(meta)")}:
+            db.execute("ALTER TABLE meta ADD COLUMN prices TEXT")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(sales)")}
         if "currency" not in columns:
             db.execute("ALTER TABLE sales ADD COLUMN currency TEXT DEFAULT 'USD'")
@@ -69,19 +71,24 @@ def initialize():
         db.executemany("INSERT OR IGNORE INTO stock VALUES (?, ?)", SAMPLE.items())
 
 
+def current_prices(db):
+    raw = db.execute("SELECT prices FROM meta WHERE id=1").fetchone()[0]
+    return json.loads(raw) if raw else PRICES
+
+
 def record_pickup(db, request, timestamp):
+    prices = current_prices(db)
     size, count = request["size"], request["count"]
     db.execute(
         "INSERT INTO sales(receipt, items, total, cash, created, currency, prices, pickup) "
         "VALUES (?, ?, ?, NULL, ?, 'PHP', ?, ?)",
-        (secrets.token_hex(16), json.dumps({size: count}), PRICES[size] * count,
-         timestamp, json.dumps({size: PRICES[size]}), request["code"]),
+        (secrets.token_hex(16), json.dumps({size: count}), prices[size] * count,
+         timestamp, json.dumps({size: prices[size]}), request["code"]),
     )
 
 
 def checkout_snapshot(db):
     record = snapshot(db)
-    record["prices"] = PRICES
     record["totals"] = {"PHP": 0}
     record["totals"].update(db.execute(
         "SELECT currency, SUM(total) FROM sales GROUP BY currency"
@@ -100,6 +107,7 @@ def checkout_snapshot(db):
 def snapshot(db):
     return {
         "stock": dict(db.execute("SELECT size, count FROM stock").fetchall()),
+        "prices": current_prices(db),
         "version": db.execute("SELECT version FROM meta WHERE id = 1").fetchone()[0],
     }
 
@@ -271,9 +279,6 @@ class Handler(BaseHTTPRequestHandler):
                 or any(size not in PRICES or type(q) is not int or not 1 <= q <= MAX_STOCK
                        for size, q in items.items())):
             return self.error(400, "Check the items in this sale.")
-        total = sum(PRICES[size] * q for size, q in items.items())
-        if type(cash) is not int or not total <= cash <= 999999999:
-            return self.error(400, "Check the cash amount.")
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
             prior = db.execute("SELECT * FROM sales WHERE receipt = ?", (receipt,)).fetchone()
@@ -282,6 +287,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.error(409, "This receipt was already used.")
                 total = prior["total"]
             else:
+                prices = current_prices(db)
+                if body.get("prices") != prices:
+                    return self.error(409, "Prices changed. Review the new total.")
+                total = sum(prices[size] * q for size, q in items.items())
+                if type(cash) is not int or not total <= cash <= 999999999:
+                    return self.error(400, "Check the cash amount.")
                 current = snapshot(db)["stock"]
                 if any(q > current[size] for size, q in items.items()):
                     return self.error(409, "Stock changed. Check the quantities in your cart.")
@@ -289,7 +300,7 @@ class Handler(BaseHTTPRequestHandler):
                                [(q, size) for size, q in items.items()])
                 db.execute("INSERT INTO sales (receipt, items, total, cash, created, currency, prices) "
                            "VALUES (?, ?, ?, ?, ?, 'PHP', ?)",
-                           (receipt, json.dumps(items), total, cash, int(time.time()), json.dumps(PRICES)))
+                           (receipt, json.dumps(items), total, cash, int(time.time()), json.dumps(prices)))
                 db.execute("UPDATE meta SET version = version + 1 WHERE id = 1")
             result = checkout_snapshot(db)
         self.reply(200, {**result, "total": total, "receipt": receipt})
@@ -323,6 +334,10 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {}, cookie=self.session_cookie(token, SESSION_SECONDS))
 
     def update_stock(self, body):
+        prices = body.get("prices")
+        if (not isinstance(prices, dict) or prices.keys() != SAMPLE.keys()
+                or any(type(p) is not int or not 1 <= p <= 9999999 for p in prices.values())):
+            return self.error(400, "Check the price per tray.")
         counts, version = body.get("stock"), body.get("version")
         if (not isinstance(counts, dict) or counts.keys() != SAMPLE.keys()
                 or type(version) is not int
@@ -335,6 +350,7 @@ class Handler(BaseHTTPRequestHandler):
             db.executemany("UPDATE stock SET count = ? WHERE size = ?",
                            ((count, size) for size, count in counts.items()))
             db.execute("UPDATE meta SET version = version + 1 WHERE id = 1")
+            db.execute("UPDATE meta SET prices=? WHERE id=1", (json.dumps(prices),))
             updated = snapshot(db)
         self.reply(200, updated)
 

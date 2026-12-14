@@ -89,3 +89,21 @@ body:has(.app-dialog[open]){overflow:hidden}
 .sales-summary span{font-size:13px;font-weight:600}
 .bill{flex-wrap:wrap}
 .register section{min-width:0}
+
+#priceFields{border:0;padding:0;margin:18px 0 8px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
+#priceFields label{display:grid;gap:5px;font-size:14px;color:var(--green)}
+#priceFields span{display:flex;align-items:center;gap:5px;background:white;padding:10px;border:1px solid #bac8b7;border-radius:8px}
+#priceFields input{width:100%;min-width:0;font-family:inherit;font-size:16px;border:0;text-align:right;color:inherit}
+#pos{width:min(910px,96vw)}
+#pos .register{gap:20px}
+.register section:last-child{background:#f4f6ee;border-radius:14px;padding:16px;font-variant-numeric:tabular-nums}
+#saleCount{float:right;color:var(--green)}
+#products .low small{color:#924508;font-weight:bold}
+#products button{border-radius:12px;min-height:102px}
+#amount,#change{font-size:22px;color:var(--green);font-weight:600;overflow-wrap:anywhere}
+#quickCash{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+#quickCash button{background:white;color:var(--green);border:1px solid #cddac9;border-radius:8px;padding:0 2px;min-height:42px;font-size:14px}
+#quickCash button:enabled:hover{background:#e1ead9}
+#cart:empty{display:none}
+#pos .line button{height:40px;width:40px}
+@media(max-width:440px){#quickCash{grid-template-columns:1fr 1fr}.register section:last-child{padding:12px}#products b{font-size:18px}#pos .line{gap:5px}}
