@@ -1,0 +1,9 @@
+name = "good-egg-pos"
+compatibility_date = "2026-12-14"
+pages_build_output_dir = "./output"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "good-egg-pos"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"

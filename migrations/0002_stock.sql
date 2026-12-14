@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS stock (
+  size TEXT PRIMARY KEY,
+  count INTEGER NOT NULL CHECK (count >= 0)
+);

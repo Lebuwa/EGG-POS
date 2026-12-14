@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS sales (
+  receipt TEXT PRIMARY KEY,
+  items TEXT NOT NULL,
+  total INTEGER NOT NULL,
+  cash INTEGER,
+  created INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'PHP',
+  prices TEXT NOT NULL,
+  pickup TEXT UNIQUE
+);
