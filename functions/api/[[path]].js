@@ -80,10 +80,11 @@ async function readBody(request) {
 }
 
 async function snapshot(db) {
-  const [rows, meta] = await Promise.all([
-    db.prepare('SELECT size, count FROM stock').all(),
-    db.prepare('SELECT version FROM meta WHERE id = 1').first(),
+  const [rows, metadata] = await db.batch([
+    db.prepare('SELECT size, count FROM stock'),
+    db.prepare('SELECT version FROM meta WHERE id = 1'),
   ]);
+  const meta = metadata.results[0];
   return {
     stock: Object.fromEntries(rows.results.map(row => [row.size, row.count])),
     version: meta?.version ?? 0,
@@ -255,10 +256,10 @@ async function handle(request, env) {
     if (await isLimited(env.DB, 'pickup', ip, 20, 300)) return json({ error: 'Too many pickup requests. Please try again later.' }, 429);
     const current = await snapshot(env.DB);
     if (count > current.stock[size]) return json({ error: 'That quantity is no longer available.' }, 409);
-    const pending = await env.DB.prepare("SELECT COUNT(*) AS count FROM requests WHERE status = 'pending'").first();
+    const pending = await env.DB.prepare("SELECT COUNT(*) AS count FROM requests WHERE status = 'pending' AND created >= ?").bind(now() - 86400).first();
     if ((pending?.count || 0) >= 50) return json({ error: 'The pickup request queue is full. Try again later.' }, 429);
     const bytes = crypto.getRandomValues(new Uint8Array(5));
-    const code = Array.from(bytes, byte => '0123456789ABCDEF'[byte % 16]).join('');
+    const code = Array.from(bytes, byte => byte.toString(16).padStart(2, '0').toUpperCase()).join('');
     await env.DB.prepare("INSERT INTO requests(code, size, count, created, status) VALUES(?, ?, ?, ?, 'pending')")
       .bind(code, size, count, now()).run();
     return json({ code }, 201);
@@ -299,13 +300,14 @@ async function handle(request, env) {
       return json({ ...await adminSnapshot(env.DB), total: previous.total, receipt });
     }
     const availability = availabilityCondition(items);
+    // A concurrent retry must hit the unique receipt constraint even if stock ran out.
     const createSale = env.DB.prepare(`INSERT INTO sales(receipt, items, total, cash, created, currency, prices, pickup)
       SELECT ?, ?, ?, ?, ?, 'PHP', ?, NULL
-      WHERE (${availability.sql}) = ?`)
-      .bind(receipt, JSON.stringify(items), total, cash, now(), JSON.stringify(PRICES), ...availability.values, Object.keys(items).length);
+      WHERE (${availability.sql}) = ? OR EXISTS (SELECT 1 FROM sales WHERE receipt = ?)`)
+      .bind(receipt, JSON.stringify(items), total, cash, now(), JSON.stringify(PRICES), ...availability.values, Object.keys(items).length, receipt);
     const cases = Object.entries(items).map(([size]) => `WHEN '${size}' THEN ?`).join(' ');
     const quantities = Object.values(items);
-    const decrement = env.DB.prepare(`UPDATE stock SET count = count - CASE size ${cases} END WHERE size IN (${Object.keys(items).map(() => '?').join(',')}) AND (SELECT COUNT(*) FROM sales WHERE receipt = ?) = 1`)
+    const decrement = env.DB.prepare(`UPDATE stock SET count = count - CASE size ${cases} END WHERE size IN (${Object.keys(items).map(() => '?').join(',')}) AND EXISTS (SELECT 1 FROM sales WHERE receipt = ?)`)
       .bind(...quantities, ...Object.keys(items), receipt);
     const bump = env.DB.prepare('UPDATE meta SET version = version + 1 WHERE id = 1 AND EXISTS (SELECT 1 FROM sales WHERE receipt = ?)').bind(receipt);
     let result;
@@ -340,11 +342,11 @@ async function handle(request, env) {
       WHERE code = ? AND status = 'pending' AND created >= ? AND (${availability.sql}) = 1`)
       .bind(receipt, JSON.stringify(requestAsItems), PRICES[requestRow.size] * requestRow.count, now(),
         JSON.stringify({ [requestRow.size]: PRICES[requestRow.size] }), code, now() - 86400, ...availability.values);
-    const decrement = env.DB.prepare('UPDATE stock SET count = count - ? WHERE size = ? AND (SELECT COUNT(*) FROM sales WHERE pickup = ?) = 1')
-      .bind(requestRow.count, requestRow.size, code);
-    const mark = env.DB.prepare("UPDATE requests SET status = 'approved' WHERE code = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM sales WHERE pickup = ?)")
-      .bind(code, code);
-    const bump = env.DB.prepare('UPDATE meta SET version = version + 1 WHERE id = 1 AND EXISTS (SELECT 1 FROM sales WHERE pickup = ?)').bind(code);
+    const decrement = env.DB.prepare('UPDATE stock SET count = count - ? WHERE size = ? AND (SELECT COUNT(*) FROM sales WHERE receipt = ?) = 1')
+      .bind(requestRow.count, requestRow.size, receipt);
+    const mark = env.DB.prepare("UPDATE requests SET status = 'approved' WHERE code = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM sales WHERE receipt = ?)")
+      .bind(code, receipt);
+    const bump = env.DB.prepare('UPDATE meta SET version = version + 1 WHERE id = 1 AND EXISTS (SELECT 1 FROM sales WHERE receipt = ?)').bind(receipt);
     let result;
     try { result = await env.DB.batch([createSale, decrement, mark, bump]); }
     catch { return json({ error: 'There aren’t enough trays to approve this request.' }, 409); }
